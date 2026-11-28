@@ -12,6 +12,7 @@ import java.net.*;
 
 //To get the process id.
 import java.lang.management.*;
+import java.util.concurrent.ThreadPoolExecutor;
 
 import org.apache.zookeeper.*;
 import org.apache.zookeeper.ZooDefs.Ids;
@@ -81,7 +82,11 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
     {
         //Try to create an ephemeral node to be the manager, put the hostname and pid of this process as the data.
         // This is an example of Synchronous API invocation as the function waits for the execution and no callback is involved..
-        zk.create("/distXX/manager", pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL);
+        try {
+            zk.create("/distXX/manager", pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL);
+        }catch(NodeExistsException e){
+            getTasks();
+        }
     }
 
     public void process(WatchedEvent e)
@@ -117,6 +122,43 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
         }
     }
 
+    private void executeTask(String c){
+
+        System.out.println(c);
+        try
+        {
+            //TODO There is quite a bit of worker specific activities here,
+            // that should be moved done by a process function as the worker.
+
+            //TODO!! This is not a good approach, you should get the data using an async version of the API.
+            byte[] taskSerial = zk.getData("/distXX/tasks/"+c, false, null);
+
+            // Re-construct our task object.
+            ByteArrayInputStream bis = new ByteArrayInputStream(taskSerial);
+            ObjectInput in = new ObjectInputStream(bis);
+            DistTask dt = (DistTask) in.readObject();
+
+            //Execute the task.
+            //TODO: Again, time consuming stuff. Should be done by some other thread and not inside a callback!
+            dt.compute();
+
+            // Serialize our Task object back to a byte array!
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            ObjectOutputStream oos = new ObjectOutputStream(bos);
+            oos.writeObject(dt); oos.flush();
+            taskSerial = bos.toByteArray();
+
+            // Store it inside the result node.
+            zk.create("/distXX/tasks/"+c+"/result", taskSerial, Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
+            //zk.create("/distXX/tasks/"+c+"/result", ("Hello from "+pinfo).getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
+        }
+        catch(NodeExistsException nee){System.out.println(nee);}
+        catch(KeeperException ke){System.out.println(ke);}
+        catch(InterruptedException ie){System.out.println(ie);}
+        catch(IOException io){System.out.println(io);}
+        catch(ClassNotFoundException cne){System.out.println(cne);}
+    }
+
     //Asynchronous callback that is invoked by the zk.getChildren request.
     public void processResult(int rc, String path, Object ctx, List<String> children)
     {
@@ -137,41 +179,10 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
         //		The worker must invoke the "compute" function of the Task send by the client.
         //What to do if you do not have a free worker process?
         System.out.println("DISTAPP : processResult : " + rc + ":" + path + ":" + ctx);
+
         for(String c: children)
         {
-            System.out.println(c);
-            try
-            {
-                //TODO There is quite a bit of worker specific activities here,
-                // that should be moved done by a process function as the worker.
 
-                //TODO!! This is not a good approach, you should get the data using an async version of the API.
-                byte[] taskSerial = zk.getData("/distXX/tasks/"+c, false, null);
-
-                // Re-construct our task object.
-                ByteArrayInputStream bis = new ByteArrayInputStream(taskSerial);
-                ObjectInput in = new ObjectInputStream(bis);
-                DistTask dt = (DistTask) in.readObject();
-
-                //Execute the task.
-                //TODO: Again, time consuming stuff. Should be done by some other thread and not inside a callback!
-                dt.compute();
-                
-                // Serialize our Task object back to a byte array!
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                ObjectOutputStream oos = new ObjectOutputStream(bos);
-                oos.writeObject(dt); oos.flush();
-                taskSerial = bos.toByteArray();
-
-                // Store it inside the result node.
-                zk.create("/distXX/tasks/"+c+"/result", taskSerial, Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
-                //zk.create("/distXX/tasks/"+c+"/result", ("Hello from "+pinfo).getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
-            }
-            catch(NodeExistsException nee){System.out.println(nee);}
-            catch(KeeperException ke){System.out.println(ke);}
-            catch(InterruptedException ie){System.out.println(ie);}
-            catch(IOException io){System.out.println(io);}
-            catch(ClassNotFoundException cne){System.out.println(cne);}
         }
     }
 
