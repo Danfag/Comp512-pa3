@@ -36,6 +36,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
     String zkServer, pinfo;
     boolean isManager=false;
     boolean initialized=false;
+    ThreadPoolExecutor taskPool;
 
     DistProcess(String zkhost)
     {
@@ -77,6 +78,10 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
         zk.getChildren("/distXX/tasks", this, this, null);  
     }
 
+    void getWorkers(){
+        zk.getChildren("/distXX/workers", this, this, null);
+    }
+
     // Try to become the manager.
     void runForManager() throws UnknownHostException, KeeperException, InterruptedException
     {
@@ -84,7 +89,9 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
         // This is an example of Synchronous API invocation as the function waits for the execution and no callback is involved..
         try {
             zk.create("/distXX/manager", pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL);
+           // zk.create("distXX/worker");
         }catch(NodeExistsException e){
+            zk.create("/distXX/worker-"+pinfo.getBytes(),,CreateMode.PERSISTENT)
             getTasks();
         }
     }
@@ -182,6 +189,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
 
         for(String c: children)
         {
+            taskPool.execute(()->executeTask(c));
 
         }
     }
