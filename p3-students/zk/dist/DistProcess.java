@@ -14,7 +14,7 @@ import java.net.*;
 
 //To get the process id.
 import java.lang.management.*;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.*;
 
 import org.apache.zookeeper.*;
 import org.apache.zookeeper.ZooDefs.Ids;
@@ -41,9 +41,11 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
     boolean isManager=false;
     boolean initialized=false;
     ThreadPoolExecutor taskPool;
+    ScheduledExecutorService scheduler;
     Queue<String> tasks;
     ArrayList<String> workers;
     HashMap<String,Boolean> idle;
+    long timeslice;
 
     DistProcess(String zkhost)
     {
@@ -225,7 +227,16 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
         }
         catch(NodeExistsException nee){System.out.println(nee);}
         catch(KeeperException ke){System.out.println(ke);}
-        catch(InterruptedException ie){System.out.println(ie);}
+        catch(InterruptedException ie){System.out.println(ie);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            ObjectOutputStream oos = new ObjectOutputStream(bos);
+            oos.writeObject(dt); oos.flush();
+            taskSerial = bos.toByteArray();
+
+            // Store it inside the result node.
+
+            zk.setData(path, taskSerial, Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
+        }
         catch(IOException io){System.out.println(io);}
         catch(ClassNotFoundException cne){System.out.println(cne);}
     }
@@ -267,14 +278,20 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
             ObjectInput in = new ObjectInputStream(bis);
             String task = (String) in.readObject();
             zk.getData("/dist27/tasks/"+task, null,this, null);
-            zk.delete(path,-1);
+            //zk.delete(path,-1);
+
         }
         if(path.contains("/dist27/tasks")){
             ByteArrayInputStream bis = new ByteArrayInputStream(data);
             ObjectInput in = new ObjectInputStream(bis);
             DistTask dt = (DistTask) in.readObject();
-            taskPool.execute(()-> executeTask(dt,path));
-
+               Future timedTask = taskPool.submit(()-> executeTask(dt,path));
+               scheduler.schedule(
+                       () -> timedTask.cancel(true),
+                       timeslice,
+                       TimeUnit.MILLISECONDS
+               );
+            zk.delete("dist27/workers/"+pinfo+"/task",-1);
 
         }
 
