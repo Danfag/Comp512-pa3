@@ -63,7 +63,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
         try
         {
             runForManager();	// See if you can become the manager (i.e, no other manager exists)
-
+            taskPool.submit(() -> manage());
                                     // TODO monitor for worker tasks?
         }catch(NodeExistsException nee)
         { isManager=false; } // TODO: What else will you need if this was a worker process?
