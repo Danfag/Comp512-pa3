@@ -60,11 +60,13 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
         zk = new ZooKeeper(zkServer, 10000, this); //connect to ZK.
     }
 
-    void initialize()
+    void initialize ()
     {
         try
         {
-            runForManager();	// See if you can become the manager (i.e, no other manager exists)
+            runForManager();
+            taskPool.submit(() -> manage());
+            // See if you can become the manager (i.e, no other manager exists)
 
                                     // TODO monitor for worker tasks?
         }catch(NodeExistsException nee)
@@ -134,6 +136,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
             isManager=true;
             notify();
             getWorkers();
+
 
         }catch(NodeExistsException e){
             zk.create("/dist27/workers/"+pinfo,pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE,CreateMode.PERSISTENT);
