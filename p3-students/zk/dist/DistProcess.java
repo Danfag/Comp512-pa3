@@ -103,7 +103,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
                             worker = cur.next();
                         }
                         idle.put(worker, false);
-                        zk.create("distXX/workers/" + worker + "/task", tasks.poll().getBytes(), Ids.OPEN_ACL_UNSAFE, CREATEMODE.PERSISTENT);
+                        zk.create("dist27/workers/" + worker + "/task", tasks.poll().getBytes(), Ids.OPEN_ACL_UNSAFE, CREATEMODE.PERSISTENT);
                     }
                 }
             }
@@ -115,11 +115,11 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
 
     void getTasks()
     {
-        zk.getChildren("/distXX/tasks", this, this, null);  
+        zk.getChildren("/dist27/tasks", this, this, null);  
     }
 
     void getWorkers(){
-        zk.getChildren("/distXX/workers", this, this, null);
+        zk.getChildren("/dist27/workers", this, this, null);
     }
 
     // Try to become the manager.
@@ -128,13 +128,13 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
         //Try to create an ephemeral node to be the manager, put the hostname and pid of this process as the data.
         // This is an example of Synchronous API invocation as the function waits for the execution and no callback is involved..
         try {
-            zk.create("/distXX/manager", pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL);
+            zk.create("/dist27/manager", pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL);
             isManager=true;
             notify();
             getWorkers();
 
         }catch(NodeExistsException e){
-            zk.create("/distXX/workers/"+pinfo,pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE,CreateMode.PERSISTENT);
+            zk.create("/dist27/workers/"+pinfo,pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE,CreateMode.PERSISTENT);
             startWorking();
 
         }
@@ -165,24 +165,24 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
         }
 
         // Manager should be notified if any new znodes are added to tasks.
-        if(e.getType() == Watcher.Event.EventType.NodeChildrenChanged && e.getPath().equals("/distXX/tasks"))
+        if(e.getType() == Watcher.Event.EventType.NodeChildrenChanged && e.getPath().equals("/dist27/tasks"))
         {
             // There has been changes to the children of the node.
             // We are going to re-install the Watch as well as request for the list of the children.
             getTasks();
         }
-        if(e.getType() == Watcher.Event.EventType.NodeChildrenChanged && e.getPath().equals("/distXX/workers"))
+        if(e.getType() == Watcher.Event.EventType.NodeChildrenChanged && e.getPath().equals("/dist27/workers"))
         {
             getWorkers();
         }
 
-        if(e.getType() == Watcher.Event.EventType.NodeCreated && e.getPath().equals("distXX/workers/"+pinfo+"/task"))
+        if(e.getType() == Watcher.Event.EventType.NodeCreated && e.getPath().equals("dist27/workers/"+pinfo+"/task"))
         {
             System.out.println("DISTAPP : Node created : " + e.getPath());
             //Ask for data in the result znode (asynchronously). We do not have to watch this znode anymore.
-            zk.getData("distXX/workers/"+pinfo+"/task", null, this, null);
+            zk.getData("dist27/workers/"+pinfo+"/task", null, this, null);
         }
-        if(e.getType()== Watcher.Event.EventType.NodeDeleted && e.getPath().contains("distXX/workers/") && e.getPath().contains("/task"){
+        if(e.getType()== Watcher.Event.EventType.NodeDeleted && e.getPath().contains("dist27/workers/") && e.getPath().contains("/task"){
             if(!isManager) return;
             String[] path = e.getPath().split('/');
             String worker = path[2];
@@ -191,7 +191,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
     }
 
     private void startWorking(){
-        zk.exists("/distXX/workers/"+pinfo+"/task",this,this,null);
+        zk.exists("/dist27/workers/"+pinfo+"/task",this,this,null);
     }
 
     private void executeTask(DistTask dt, String path){
@@ -203,7 +203,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
             // that should be moved done by a process function as the worker.
 
             //TODO!! This is not a good approach, you should get the data using an async version of the API.
-            //byte[] taskSerial = zk.getData("/distXX/tasks/"+c, false, null);
+            //byte[] taskSerial = zk.getData("/dist27/tasks/"+c, false, null);
 
             // Re-construct our task object.
 
@@ -221,7 +221,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
             // Store it inside the result node.
 
             zk.create(path+"/result", taskSerial, Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
-            //zk.create("/distXX/tasks/"+c+"/result", ("Hello from "+pinfo).getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
+            //zk.create("/dist27/tasks/"+c+"/result", ("Hello from "+pinfo).getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
         }
         catch(NodeExistsException nee){System.out.println(nee);}
         catch(KeeperException ke){System.out.println(ke);}
@@ -243,7 +243,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
                     //The result znode is ready.
                     System.out.println("DISTAPP : processResult : StatCallback : OK");
                     //Ask for data in the result znode (asynchronously). We do not have to watch this znode anymore.
-                    zk.getData("distXX/workers/"+pinfo+"/task", null, this, null);
+                    zk.getData("dist27/workers/"+pinfo+"/task", null, this, null);
                     break;
 
                 case NONODE:
@@ -251,7 +251,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
                     // Ideally we should come here only once!, if at all. That will be the time we called
                     //  exists on the result znode immediately after creating the task znode.
                     System.out.println("DISTAPP : processResult : StatCallback : " + Code.get(rc));
-                    zk.exists("/distXX/workers/"+pinfo+"/task",this,null,null);
+                    zk.exists("/dist27/workers/"+pinfo+"/task",this,null,null);
                     break;
 
                 default:
@@ -262,14 +262,14 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
     }
     // Implementing the AsyncCallback.DataCallback. This will be invoked as a result of zk.getData on the result node.
     public void processResult(int rc, String path, Object ctx, byte[] data, Stat stat) throws IOException, ClassNotFoundException {
-        if(path.contains("/distXX/workers/")){
+        if(path.contains("/dist27/workers/")){
             ByteArrayInputStream bis = new ByteArrayInputStream(taskSerial);
             ObjectInput in = new ObjectInputStream(bis);
             String task = (String) in.readObject();
-            zk.getData("/distXX/tasks/"+task, null,this, null);
+            zk.getData("/dist27/tasks/"+task, null,this, null);
             zk.delete(path,-1);
         }
-        if(path.contains("/distXX/tasks")){
+        if(path.contains("/dist27/tasks")){
             ByteArrayInputStream bis = new ByteArrayInputStream(data);
             ObjectInput in = new ObjectInputStream(bis);
             DistTask dt = (DistTask) in.readObject();
@@ -286,10 +286,10 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
     public void processResult(int rc, String path, Object ctx, List<String> children)
     {
 
-        if (path.contains("/distXX/workers")){
+        if (path.contains("/dist27/workers")){
             for(String c : children){
                 synchronized (idle) {
-                    zk.addWatch("distXX/workers/" + c, this, ADDWATCHMODE.PERSISTENT);
+                    zk.addWatch("dist27/workers/" + c, this, ADDWATCHMODE.PERSISTENT);
                     idle.put(c, true);
                     workers.add(c);
                 }
