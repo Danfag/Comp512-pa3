@@ -124,6 +124,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
 
     void getWorkers(){
         zk.getChildren("/dist27/workers", this, this, null);
+
     }
 
     // Try to become the manager.
@@ -143,6 +144,7 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
             startWorking();
 
         }
+
     }
 
     public void process(WatchedEvent e)
@@ -331,8 +333,10 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, Asy
 
         for(String c: children)
         {
+
             synchronized (tasks) {
                 tasks.add(c);
+
             }
 
         }
