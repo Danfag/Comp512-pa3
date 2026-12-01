@@ -13,4 +13,4 @@ fi
 export ZKSERVER=tr-open-17.cs.mcgill.ca:21827,tr-open-21.cs.mcgill.ca:21827,tr-open-24.cs.mcgill.ca:21827
 # export ZKSERVER=open-gpu-XX.cs.mcgill.ca:218XX,open-gpu-XX.cs.mcgill.ca:218XX,open-gpu-XX.cs.mcgill.ca:218XX
 
-java -cp $CLASSPATH:../task:.: DistProcess 
+java -cp $CLASSPATH:../task:.: DistProcess "$@"
