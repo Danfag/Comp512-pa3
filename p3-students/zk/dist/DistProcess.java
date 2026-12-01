@@ -5,6 +5,8 @@ All materials provided to the students as part of this course is the property of
 */
 import java.io.*;
 
+import java.lang.classfile.attribute.CodeAttribute;
+import java.lang.invoke.StringConcatException;
 import java.util.*;
 
 // To get the name of the host.
@@ -12,10 +14,13 @@ import java.net.*;
 
 //To get the process id.
 import java.lang.management.*;
+import java.util.concurrent.*;
 
 import org.apache.zookeeper.*;
 import org.apache.zookeeper.ZooDefs.Ids;
 import org.apache.zookeeper.KeeperException.*;
+
+import javax.naming.directory.InvalidSearchControlsException;
 
 // TODO
 // Replace XX with your group number.
@@ -29,12 +34,18 @@ import org.apache.zookeeper.KeeperException.*;
 //		you manage the code more modularly.
 //	REMEMBER !! Managers and Workers are also clients of ZK and the ZK client library is single thread - Watches & CallBacks should not be used for time consuming tasks.
 //		In particular, if the process is a worker, Watches & CallBacks should only be used to assign the "work" to a separate thread inside your program.
-public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
+public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback, AsyncCallback.StatCallback
 {
     ZooKeeper zk;
     String zkServer, pinfo;
     boolean isManager=false;
     boolean initialized=false;
+    ThreadPoolExecutor taskPool;
+    ScheduledExecutorService scheduler;
+    Queue<String> tasks;
+    ArrayList<String> workers;
+    HashMap<String,Boolean> idle;
+    long timeslice;
 
     DistProcess(String zkhost)
     {
@@ -49,13 +60,14 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
         zk = new ZooKeeper(zkServer, 10000, this); //connect to ZK.
     }
 
-    void initialize()
+    void initialize ()
     {
         try
         {
-            runForManager();	// See if you can become the manager (i.e, no other manager exists)
-            isManager=true;
-            getTasks(); // Install monitoring on any new tasks that will be created.
+            runForManager();
+            taskPool.submit(() -> manage());
+            // See if you can become the manager (i.e, no other manager exists)
+
                                     // TODO monitor for worker tasks?
         }catch(NodeExistsException nee)
         { isManager=false; } // TODO: What else will you need if this was a worker process?
@@ -71,9 +83,48 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
     }
 
     // Manager fetching task znodes...
+
+    void manage() throws InterruptedException {
+
+        while(true){
+            while(!isManager){
+                wait();
+            }
+            synchronized (tasks) {
+
+                synchronized (idle) {
+
+                    Iterator<String> cur = workers.iterator();
+                    if (tasks.isEmpty()) {
+                        continue;
+                    }
+                    while (!tasks.isEmpty() && cur.hasNext()) {
+                        String worker = cur.next();
+                        if (!idle.get(worker)) {
+                            if (!cur.hasNext()) {
+                                continue;
+                            }
+                            worker = cur.next();
+                        }
+                        idle.put(worker, false);
+                        zk.create("dist27/workers/" + worker + "/task", tasks.poll().getBytes(), Ids.OPEN_ACL_UNSAFE, CREATEMODE.PERSISTENT);
+                    }
+                }
+            }
+
+
+        }
+
+    }
+
     void getTasks()
     {
         zk.getChildren("/dist27/tasks", this, this, null);  
+    }
+
+    void getWorkers(){
+        zk.getChildren("/dist27/workers", this, this, null);
+
     }
 
     // Try to become the manager.
@@ -81,7 +132,19 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
     {
         //Try to create an ephemeral node to be the manager, put the hostname and pid of this process as the data.
         // This is an example of Synchronous API invocation as the function waits for the execution and no callback is involved..
-        zk.create("/dist27/manager", pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL);
+        try {
+            zk.create("/dist27/manager", pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.EPHEMERAL);
+            isManager=true;
+            notify();
+            getWorkers();
+
+
+        }catch(NodeExistsException e){
+            zk.create("/dist27/workers/"+pinfo,pinfo.getBytes(), Ids.OPEN_ACL_UNSAFE,CreateMode.PERSISTENT);
+            startWorking();
+
+        }
+
     }
 
     public void process(WatchedEvent e)
@@ -115,20 +178,150 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
             // We are going to re-install the Watch as well as request for the list of the children.
             getTasks();
         }
+        if(e.getType() == Watcher.Event.EventType.NodeChildrenChanged && e.getPath().equals("/dist27/workers"))
+        {
+            getWorkers();
+        }
+
+        if(e.getType() == Watcher.Event.EventType.NodeCreated && e.getPath().equals("dist27/workers/"+pinfo+"/task"))
+        {
+            System.out.println("DISTAPP : Node created : " + e.getPath());
+            //Ask for data in the result znode (asynchronously). We do not have to watch this znode anymore.
+            zk.getData("dist27/workers/"+pinfo+"/task", null, this, null);
+        }
+        if(e.getType()== Watcher.Event.EventType.NodeDeleted && e.getPath().contains("dist27/workers/") && e.getPath().contains("/task"){
+            if(!isManager) return;
+            String[] path = e.getPath().split('/');
+            String worker = path[2];
+            idle.put(worker,true);
+    }
     }
 
-    //Asynchronous callback that is invoked by the zk.getChildren request.
+    private void startWorking(){
+        zk.exists("/dist27/workers/"+pinfo+"/task",this,this,null);
+    }
+
+    private void executeTask(DistTask dt, String path){
+
+        System.out.println(path);
+        try
+        {
+            //TODO There is quite a bit of worker specific activities here,
+            // that should be moved done by a process function as the worker.
+
+            //TODO!! This is not a good approach, you should get the data using an async version of the API.
+            //byte[] taskSerial = zk.getData("/dist27/tasks/"+c, false, null);
+
+            // Re-construct our task object.
+
+
+            //Execute the task.
+            //TODO: Again, time consuming stuff. Should be done by some other thread and not inside a callback!
+            dt.compute();
+
+            // Serialize our Task object back to a byte array!
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            ObjectOutputStream oos = new ObjectOutputStream(bos);
+            oos.writeObject(dt); oos.flush();
+            taskSerial = bos.toByteArray();
+
+            // Store it inside the result node.
+
+            zk.create(path+"/result", taskSerial, Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
+            //zk.create("/dist27/tasks/"+c+"/result", ("Hello from "+pinfo).getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
+        }
+        catch(NodeExistsException nee){System.out.println(nee);}
+        catch(KeeperException ke){System.out.println(ke);}
+        catch(InterruptedException ie){System.out.println(ie);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            ObjectOutputStream oos = new ObjectOutputStream(bos);
+            oos.writeObject(dt); oos.flush();
+            taskSerial = bos.toByteArray();
+
+            // Store it inside the result node.
+
+            zk.setData(path, taskSerial, Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
+        }
+        catch(IOException io){System.out.println(io);}
+        catch(ClassNotFoundException cne){System.out.println(cne);}
+    }
+
+    // Implementing the AsyncCallback.StatCallback interface. This will be invoked by the zk.exists
+    public void processResult(int rc, String path, Object ctx, Stat stat)
+        {
+
+            // The client is notified that the result is ready; if it is we ask for the Data
+
+            System.out.println("DISTAPP : processResult : StatCallback : " + rc + ":" + path + ":" + ctx + ":" + stat);
+            switch(Code.get(rc))
+            {
+                case OK:
+                    //The result znode is ready.
+                    System.out.println("DISTAPP : processResult : StatCallback : OK");
+                    //Ask for data in the result znode (asynchronously). We do not have to watch this znode anymore.
+                    zk.getData("dist27/workers/"+pinfo+"/task", null, this, null);
+                    break;
+
+                case NONODE:
+                    //The result znode was not ready, we will just make sure to reinstall the watcher.
+                    // Ideally we should come here only once!, if at all. That will be the time we called
+                    //  exists on the result znode immediately after creating the task znode.
+                    System.out.println("DISTAPP : processResult : StatCallback : " + Code.get(rc));
+                    zk.exists("/dist27/workers/"+pinfo+"/task",this,null,null);
+                    break;
+
+                default:
+                    System.out.println("DISTAPP : processResult : StatCallback : " + Code.get(rc));
+                    break;
+            }
+
+    }
+    // Implementing the AsyncCallback.DataCallback. This will be invoked as a result of zk.getData on the result node.
+    public void processResult(int rc, String path, Object ctx, byte[] data, Stat stat) throws IOException, ClassNotFoundException {
+        if(path.contains("/dist27/workers/")){
+            ByteArrayInputStream bis = new ByteArrayInputStream(taskSerial);
+            ObjectInput in = new ObjectInputStream(bis);
+            String task = (String) in.readObject();
+            zk.getData("/dist27/tasks/"+task, null,this, null);
+            //zk.delete(path,-1);
+
+        }
+        if(path.contains("/dist27/tasks")){
+            ByteArrayInputStream bis = new ByteArrayInputStream(data);
+            ObjectInput in = new ObjectInputStream(bis);
+            DistTask dt = (DistTask) in.readObject();
+               Future timedTask = taskPool.submit(()-> executeTask(dt,path));
+               scheduler.schedule(
+                       () -> timedTask.cancel(true),
+                       timeslice,
+                       TimeUnit.MILLISECONDS
+               );
+            zk.delete("dist27/workers/"+pinfo+"/task",-1);
+
+        }
+
+    }
+
+
+
+        //Asynchronous callback that is invoked by the zk.getChildren request.
     public void processResult(int rc, String path, Object ctx, List<String> children)
     {
 
+        if (path.contains("/dist27/workers")){
+            for(String c : children){
+                synchronized (idle) {
+                    zk.addWatch("dist27/workers/" + c, this, ADDWATCHMODE.PERSISTENT);
+                    idle.put(c, true);
+                    workers.add(c);
+                }
+            }
+            return;
+        }
         //!! IMPORTANT !!
         // Do not perform any time consuming/waiting steps here
         //	including in other functions called from here.
-        // 	Your will be essentially holding up ZK client library 
-        //	thread and you will not get other notifications.
-        //	Instead include another thread in your program logic that
-        //   does the time consuming "work" and notify that thread from here.
-
+        // 	Your will be essentially holding up ZK client library
         // This logic is for manager !!
         //Every time a new task znode is created by the client, this will be invoked.
 
@@ -137,41 +330,15 @@ public class DistProcess implements Watcher, AsyncCallback.ChildrenCallback
         //		The worker must invoke the "compute" function of the Task send by the client.
         //What to do if you do not have a free worker process?
         System.out.println("DISTAPP : processResult : " + rc + ":" + path + ":" + ctx);
+
         for(String c: children)
         {
-            System.out.println(c);
-            try
-            {
-                //TODO There is quite a bit of worker specific activities here,
-                // that should be moved done by a process function as the worker.
 
-                //TODO!! This is not a good approach, you should get the data using an async version of the API.
-                byte[] taskSerial = zk.getData("/dist27/tasks/"+c, false, null);
+            synchronized (tasks) {
+                tasks.add(c);
 
-                // Re-construct our task object.
-                ByteArrayInputStream bis = new ByteArrayInputStream(taskSerial);
-                ObjectInput in = new ObjectInputStream(bis);
-                DistTask dt = (DistTask) in.readObject();
-
-                //Execute the task.
-                //TODO: Again, time consuming stuff. Should be done by some other thread and not inside a callback!
-                dt.compute();
-                
-                // Serialize our Task object back to a byte array!
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                ObjectOutputStream oos = new ObjectOutputStream(bos);
-                oos.writeObject(dt); oos.flush();
-                taskSerial = bos.toByteArray();
-
-                // Store it inside the result node.
-                zk.create("/dist27/tasks/"+c+"/result", taskSerial, Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
-                //zk.create("/dist27/tasks/"+c+"/result", ("Hello from "+pinfo).getBytes(), Ids.OPEN_ACL_UNSAFE, CreateMode.PERSISTENT);
             }
-            catch(NodeExistsException nee){System.out.println(nee);}
-            catch(KeeperException ke){System.out.println(ke);}
-            catch(InterruptedException ie){System.out.println(ie);}
-            catch(IOException io){System.out.println(io);}
-            catch(ClassNotFoundException cne){System.out.println(cne);}
+
         }
     }
 
